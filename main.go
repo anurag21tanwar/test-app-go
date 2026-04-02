@@ -18,18 +18,41 @@ import (
 	"e-library/service"
 )
 
+var seedBooks = []models.BookDetail{
+	{Title: "The Go Programming Language", AvailableCopies: 3},
+	{Title: "Clean Code", AvailableCopies: 1},
+}
+
 func main() {
 	// Structured JSON logging — suitable for log aggregators (Datadog, CloudWatch, etc.)
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	// Initialize store and seed starting inventory.
-	store := repository.NewLibraryStore()
-	for _, b := range []models.BookDetail{
-		{Title: "The Go Programming Language", AvailableCopies: 3},
-		{Title: "Clean Code", AvailableCopies: 1},
-	} {
-		if err := store.AddBook(b); err != nil {
+	ctx := context.Background()
+
+	// Choose a store based on DATABASE_URL; fall back to in-memory.
+	var store repository.Store
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		pgStore, err := repository.NewPostgresStore(ctx, dsn)
+		if err != nil {
+			logger.Error("failed to connect to postgres", "error", err)
+			os.Exit(1)
+		}
+		defer pgStore.Close()
+		if err := pgStore.Migrate(ctx); err != nil {
+			logger.Error("database migration failed", "error", err)
+			os.Exit(1)
+		}
+		store = pgStore
+		logger.Info("using postgresql store")
+	} else {
+		store = repository.NewLibraryStore()
+		logger.Info("using in-memory store")
+	}
+
+	// Seed starting inventory (idempotent — duplicates are logged and skipped).
+	for _, b := range seedBooks {
+		if err := store.AddBook(b); err != nil && !errors.Is(err, repository.ErrDuplicateBook) {
 			logger.Error("failed to seed book", "title", b.Title, "error", err)
 		}
 	}

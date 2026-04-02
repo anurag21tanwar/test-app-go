@@ -3,6 +3,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	"e-library/models"
@@ -12,6 +13,7 @@ import (
 var (
 	ErrBookNotFound        = errors.New("book not found")
 	ErrDuplicateBook       = errors.New("a book with that title already exists")
+	ErrBookHasActiveLoans  = errors.New("book has active loans and cannot be deleted")
 	ErrNoStock             = errors.New("no copies available for loan")
 	ErrDuplicateLoan       = errors.New("user already has an active loan for this book")
 	ErrLoanNotFound        = errors.New("no active loan found")
@@ -20,7 +22,9 @@ var (
 
 // Store is the interface that repository implementations must satisfy.
 type Store interface {
+	AddBook(book models.BookDetail) error
 	GetBook(title string) (models.BookDetail, error)
+	DeleteBook(title string) error
 	CreateLoan(loan models.LoanDetail) error
 	UpdateLoanExpiry(name, title string, days int) (models.LoanDetail, error)
 	DeleteLoan(name, title string) error
@@ -74,6 +78,25 @@ func (s *LibraryStore) GetBook(title string) (models.BookDetail, error) {
 		return models.BookDetail{}, ErrBookNotFound
 	}
 	return snap, nil
+}
+
+// DeleteBook removes a book from the store. Returns ErrBookNotFound if the book
+// does not exist, and ErrBookHasActiveLoans if any loan references it.
+func (s *LibraryStore) DeleteBook(title string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, exists := s.books[title]; !exists {
+		return ErrBookNotFound
+	}
+	suffix := "\x00" + title
+	for key := range s.loans {
+		if strings.HasSuffix(key, suffix) {
+			return ErrBookHasActiveLoans
+		}
+	}
+	delete(s.books, title)
+	return nil
 }
 
 // CreateLoan verifies the book exists, has available stock, and the borrower

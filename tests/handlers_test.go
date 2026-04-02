@@ -29,7 +29,8 @@ import (
 
 // mockBookService implements service.BookService.
 type mockBookService struct {
-	getBookFn func(string) (models.BookDetail, error)
+	getBookFn    func(string) (models.BookDetail, error)
+	deleteBookFn func(string) error
 }
 
 func (m *mockBookService) GetBook(title string) (models.BookDetail, error) {
@@ -37,6 +38,13 @@ func (m *mockBookService) GetBook(title string) (models.BookDetail, error) {
 		return m.getBookFn(title)
 	}
 	return models.BookDetail{}, nil
+}
+
+func (m *mockBookService) DeleteBook(title string) error {
+	if m.deleteBookFn != nil {
+		return m.deleteBookFn(title)
+	}
+	return nil
 }
 
 // mockLoanService implements service.LoanService.

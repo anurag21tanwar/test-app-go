@@ -17,9 +17,10 @@ const (
 	extensionDays    = 21
 )
 
-// BookService covers read-only book queries.
+// BookService covers book queries and management.
 type BookService interface {
 	GetBook(title string) (models.BookDetail, error)
+	DeleteBook(title string) error
 }
 
 // LoanService covers all loan lifecycle operations.
@@ -55,6 +56,23 @@ func (s *libraryService) GetBook(title string) (models.BookDetail, error) {
 		return models.BookDetail{}, err
 	}
 	return book, nil
+}
+
+// DeleteBook removes a book from the catalogue.
+// Returns ErrBookNotFound if the book does not exist and ErrBookHasActiveLoans
+// if the book still has outstanding loans.
+func (s *libraryService) DeleteBook(title string) error {
+	if err := s.store.DeleteBook(title); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrBookNotFound):
+			return ErrBookNotFound
+		case errors.Is(err, repository.ErrBookHasActiveLoans):
+			return ErrBookHasActiveLoans
+		default:
+			return err
+		}
+	}
+	return nil
 }
 
 // BorrowBook builds a loan with the correct dates and delegates atomically to the store.

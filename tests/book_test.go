@@ -90,3 +90,80 @@ func TestGetBook_Integration_SeededData(t *testing.T) {
 		t.Errorf("expected 1 seeded copy, got %d", book.AvailableCopies)
 	}
 }
+
+// TestDeleteBook_MissingTitle verifies the handler rejects a request with no title param.
+func TestDeleteBook_MissingTitle(t *testing.T) {
+	h := handlerWithMocks(&mockBookService{}, nil)
+	req := httptest.NewRequest(http.MethodDelete, "/Book", nil)
+	rr := httptest.NewRecorder()
+
+	h.DeleteBook(rr, req)
+
+	assertStatus(t, rr, http.StatusBadRequest)
+	assertContentType(t, rr)
+	assertErrorBody(t, rr, "title query parameter is required")
+}
+
+// TestDeleteBook_ServiceErrors verifies the handler maps each service error to the
+// correct HTTP status and message.
+func TestDeleteBook_ServiceErrors(t *testing.T) {
+	cases := []struct {
+		name       string
+		serviceErr error
+		wantStatus int
+		wantError  string
+	}{
+		{"not found", service.ErrBookNotFound, http.StatusNotFound, "Book not found"},
+		{"has active loans", service.ErrBookHasActiveLoans, http.StatusConflict, "Book has active loans and cannot be deleted"},
+		{"unknown error", errors.New("unexpected"), http.StatusInternalServerError, "Internal server error"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			books := &mockBookService{
+				deleteBookFn: func(string) error { return tc.serviceErr },
+			}
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodDelete, "/Book?title=X", nil)
+			handlerWithMocks(books, nil).DeleteBook(rr, req)
+
+			assertStatus(t, rr, tc.wantStatus)
+			assertContentType(t, rr)
+			assertErrorBody(t, rr, tc.wantError)
+		})
+	}
+}
+
+// TestDeleteBook_Integration_Success verifies a book with no active loans is removed.
+func TestDeleteBook_Integration_Success(t *testing.T) {
+	h := newIntegrationHandler()
+
+	req := httptest.NewRequest(http.MethodDelete, "/Book?title=Clean+Code", nil)
+	rr := httptest.NewRecorder()
+	h.DeleteBook(rr, req)
+
+	assertStatus(t, rr, http.StatusOK)
+	assertContentType(t, rr)
+
+	// Confirm the book is gone.
+	getReq := httptest.NewRequest(http.MethodGet, "/Book?title=Clean+Code", nil)
+	getRR := httptest.NewRecorder()
+	h.GetBook(getRR, getReq)
+	assertStatus(t, getRR, http.StatusNotFound)
+}
+
+// TestDeleteBook_Integration_ActiveLoan verifies a book with an active loan is rejected.
+func TestDeleteBook_Integration_ActiveLoan(t *testing.T) {
+	h := newIntegrationHandler()
+
+	// Create an active loan first.
+	borrowRR := borrowBook(h, "Alice", "Clean Code")
+	assertStatus(t, borrowRR, http.StatusCreated)
+
+	req := httptest.NewRequest(http.MethodDelete, "/Book?title=Clean+Code", nil)
+	rr := httptest.NewRecorder()
+	h.DeleteBook(rr, req)
+
+	assertStatus(t, rr, http.StatusConflict)
+	assertErrorBody(t, rr, "Book has active loans and cannot be deleted")
+}

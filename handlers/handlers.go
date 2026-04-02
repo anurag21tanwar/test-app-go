@@ -29,6 +29,7 @@ func NewHandler(books service.BookService, loans service.LoanService, logger *sl
 // Register registers all handler routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /Book", h.GetBook)
+	mux.HandleFunc("DELETE /Book", h.DeleteBook)
 	mux.HandleFunc("POST /Borrow", h.BorrowBook)
 	mux.HandleFunc("POST /Extend", h.ExtendLoan)
 	mux.HandleFunc("POST /Return", h.ReturnBook)
@@ -61,6 +62,29 @@ func (h *Handler) GetBook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respond.JSON(w, h.logger, http.StatusOK, book)
+}
+
+// DeleteBook handles DELETE /Book?title=<title>
+func (h *Handler) DeleteBook(w http.ResponseWriter, r *http.Request) {
+	query := validator.GetBookQuery{Title: r.URL.Query().Get("title")}
+	if err := query.Validate(); err != nil {
+		respond.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if err := h.books.DeleteBook(query.Title); err != nil {
+		switch {
+		case errors.Is(err, service.ErrBookNotFound):
+			respond.Error(w, "Book not found", http.StatusNotFound)
+		case errors.Is(err, service.ErrBookHasActiveLoans):
+			respond.Error(w, "Book has active loans and cannot be deleted", http.StatusConflict)
+		default:
+			respond.Error(w, "Internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	respond.JSON(w, h.logger, http.StatusOK, map[string]string{"message": "Book deleted successfully"})
 }
 
 // BorrowBook handles POST /Borrow
